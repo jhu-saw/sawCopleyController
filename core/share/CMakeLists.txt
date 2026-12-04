@@ -9,6 +9,6 @@ endif ()
 install (
   DIRECTORY "${saw_copley_controller_config_SOURCE_DIR}"
   DESTINATION share/sawCopleyController
-  COMPONENT mtsCopleyController-Share
+  COMPONENT sawCopleyController-Share
   PATTERN "CMakeLists.txt" EXCLUDE
   PATTERN "package.xml" EXCLUDE)

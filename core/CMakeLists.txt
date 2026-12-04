@@ -9,16 +9,16 @@
 #
 # --- end cisst license ---
 
-cmake_minimum_required(VERSION 3.10)
-project (sawCopleyControllerCore)
+cmake_minimum_required (VERSION 3.16)
+project (sawCopleyControllerCore VERSION 0.2.0)
 
+find_package (cisst 1.5 REQUIRED)
 cisst_cpack_settings (
   VENDOR "JHU"
   MAINTAINER "pkaz@jhu.edu")
 
 add_subdirectory (components)
 
-set (sawCopleyController_DIR "${sawCopleyControllerCore_BINARY_DIR}/components")
 add_subdirectory (examples)
 add_subdirectory (share)
 
@@ -29,4 +29,4 @@ cpack_add_component (sawCopleyController-dev
 cpack_add_component (sawCopleyController-Examples
                      DEPENDS sawCopleyController)
 cpack_add_component (sawCopleyController-Share
-                     DEPENDS sawCopleyController sawCopleyController-Share)
+                     DEPENDS sawCopleyController)

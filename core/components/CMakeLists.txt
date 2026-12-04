@@ -20,7 +20,7 @@ set (REQUIRED_CISST_LIBRARIES
   cisstMultiTask
   cisstParameterTypes)
 
-find_package (cisst 1.2.0 REQUIRED COMPONENTS ${REQUIRED_CISST_LIBRARIES})
+find_package (cisst 1.5 REQUIRED COMPONENTS ${REQUIRED_CISST_LIBRARIES})
 
 if (NOT CISST_HAS_JSON)
   message( FATAL_ERROR "sawCopleyController requires cisst to be built with JSON" )
@@ -28,6 +28,9 @@ endif ()
 
 # catkin/ROS paths
 cisst_set_output_path ()
+if (NOT LIBRARY_OUTPUT_PATH)
+  set (LIBRARY_OUTPUT_PATH "${sawCopleyController_BINARY_DIR}/lib")
+endif ()
 
 set (sawCopleyController_INCLUDE_DIR
      "${sawCopleyController_SOURCE_DIR}/include"
@@ -35,8 +38,6 @@ set (sawCopleyController_INCLUDE_DIR
 set (sawCopleyController_HEADER_DIR "${sawCopleyController_SOURCE_DIR}/include/sawCopleyController")
 set (sawCopleyController_LIBRARY_DIR "${LIBRARY_OUTPUT_PATH}")
 set (sawCopleyController_LIBRARIES sawCopleyController)
-
-include_directories (BEFORE ${sawCopleyController_INCLUDE_DIR})
 
 # add all config files for this component
 cisst_add_config_files (sawCopleyController)
@@ -67,7 +68,11 @@ set_target_properties (
      VERSION ${sawCopleyController_VERSION}
      FOLDER "sawCopleyController")
 
-target_link_libraries (sawCopleyController ${cisst_LIBRARIES})
+target_include_directories (sawCopleyController PUBLIC
+  $<BUILD_INTERFACE:${sawCopleyController_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${sawCopleyController_BINARY_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_link_libraries (sawCopleyController PUBLIC ${cisst_LIBRARIES})
 
 # Install target for headers and library
 install (
