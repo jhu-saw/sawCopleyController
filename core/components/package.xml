@@ -3,7 +3,8 @@
   <version>0.0.1</version>
   <description>sawGalilController</description>
   <maintainer email="pkaz@jhu.edu">Peter Kazanzides</maintainer>
-  <license>cisst</license>
+  <license>MIT</license>
+  <license>LicenseRef-CISST</license>
   <url>https://github.com/jhu-saw/sawGalilController</url>
 
   <build_depend>cisst</build_depend>

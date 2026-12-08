@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR LicenseRef-CISST
+
 cmake_minimum_required (VERSION 3.10)
 project (saw_copley_controller_config VERSION 0.0.1)
 
@@ -9,6 +11,6 @@ endif ()
 install (
   DIRECTORY "${saw_copley_controller_config_SOURCE_DIR}"
   DESTINATION share/sawCopleyController
-  COMPONENT mtsCopleyController-Share
+  COMPONENT sawCopleyController-Share
   PATTERN "CMakeLists.txt" EXCLUDE
   PATTERN "package.xml" EXCLUDE)

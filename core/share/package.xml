@@ -6,7 +6,8 @@
 
   <maintainer email="pkaz@jhu.edu">Peter Kazanzides</maintainer>
 
-  <license>cisst</license>
+  <license>MIT</license>
+  <license>LicenseRef-CISST</license>
   <buildtool_depend>catkin</buildtool_depend>
 
   <export>

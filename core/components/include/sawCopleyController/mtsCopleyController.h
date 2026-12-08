@@ -1,21 +1,7 @@
-/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*-    */
-/* ex: set filetype=cpp softtabstop=4 shiftwidth=4 tabstop=4 cindent expandtab: */
+// SPDX-License-Identifier: MIT OR LicenseRef-CISST
+// Copyright (c) 2024 Johns Hopkins University
 
-/*
-  Author(s): Peter Kazanzides
-
-  (C) Copyright 2024 Johns Hopkins University (JHU), All Rights Reserved.
-
-  This component provides an interface to a Copley controller, using a serial port.
-
---- begin cisst license - do not edit ---
-
-This software is provided "as is" under an open source license, with
-no warranty.  The complete license can be found in license.txt and
-http://www.cisst.org/cisst/license.txt.
-
---- end cisst license ---
-*/
+// Authors: Peter Kazanzides
 
 #ifndef _mtsCopleyController_h
 #define _mtsCopleyController_h
@@ -32,6 +18,7 @@ http://www.cisst.org/cisst/license.txt.
 #include <cisstParameterTypes/prmStateJoint.h>
 #include <cisstParameterTypes/prmPositionJointSet.h>
 #include <cisstParameterTypes/prmOperatingState.h>
+#include <cisstParameterTypes/prmActuatorState.h>
 
 #include <sawCopleyController/sawCopleyControllerConfig.h>
 
@@ -100,6 +87,7 @@ protected:
     prmStateJoint m_measured_js;            // Measured joint state (CRTK)
     prmStateJoint m_setpoint_js;            // Setpoint joint state (CRTK)
     prmOperatingState m_op_state;           // Operating state (CRTK)
+    prmActuatorState mActuatorState;        // Actuator state
     vctDoubleVec mDispScale;                // Display scale
     std::vector<std::string> mDispUnits;    // Display units
     std::vector<std::string> mAxisLabel;    // Axis label on drive (parameter 0x92)
@@ -109,7 +97,6 @@ protected:
     vctDoubleVec mDecel;                    // Max decel for position move
 
     vctUIntVec mState;                      // Internal state machine
-    vctBoolVec mIsHomed;                    // true if axis homed
 
     mtsFunctionWrite operating_state;       // Event generator
 
@@ -142,7 +129,10 @@ protected:
 
     // Performs some common checks, such as whether vector size matches mNumAxes (if vsize != 0)
     // and whether configOK and copleyOK are true.
-    bool CheckCommand(const std::string &cmdName, size_t vsize = 0) const;
+    bool CheckCommand(const char *cmdName, size_t vsize = 0) const;
+
+    // Check whether operating state is ENABLED
+    bool CheckOpStateEnabled(const char *cmdName) const;
 
     // Methods for provided interface
     void GetConfigured(bool &val) const
@@ -156,10 +146,16 @@ protected:
     void GetConfig_js(prmConfigurationJoint &cfg_j) const
     { cfg_j = m_config_j; }
 
+    // Set operating state
+    void state_command(const std::string &command);
+
     void move_jp(const prmPositionJointSet &goal);
     void move_jr(const prmPositionJointSet &goal);
 
     void move_common(const char *cmdName, const vctDoubleVec &goal, unsigned int profile_type);
+
+    // Hold joint at current position (Stop)
+    void hold(void);
 
     // Set speed, acceleration and deceleration
     void SetSpeed(const vctDoubleVec &spd);

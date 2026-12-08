@@ -1,19 +1,7 @@
-/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*-    */
-/* ex: set filetype=cpp softtabstop=4 shiftwidth=4 tabstop=4 cindent expandtab: */
+// SPDX-License-Identifier: MIT OR LicenseRef-CISST
+// Copyright (c) 2024-2025 Johns Hopkins University
 
-/*
-  Author(s): Peter Kazanzides
-
-  (C) Copyright 2024 Johns Hopkins University (JHU), All Rights Reserved.
-
---- begin cisst license - do not edit ---
-
-This software is provided "as is" under an open source license, with
-no warranty.  The complete license can be found in license.txt and
-http://www.cisst.org/cisst/license.txt.
-
---- end cisst license ---
-*/
+// Authors: Peter Kazanzides
 
 #include <fstream>
 
@@ -21,6 +9,25 @@ http://www.cisst.org/cisst/license.txt.
 #include <cisstOSAbstraction/osaSleep.h>
 #include <cisstOSAbstraction/osaGetTime.h>
 #include <sawCopleyController/mtsCopleyController.h>
+
+// Bit masks for Status (0xa0)
+// For a full list, see Copley Manual
+
+const uint32_t StatusPosLimit      = (1<<9);
+const uint32_t StatusNegLimit      = (1<<10);
+const uint32_t StatusDriveDisabled = (1<<12);
+const uint32_t StatusDriveFault    = (1<<22);
+const uint32_t StatusHomeSwitch    = (1<<26);
+const uint32_t StatusInMotion      = (1<<27);
+
+// Bit masks for Trajectory Status (0xc9)
+// For a full list, see Copley Manual
+
+const uint32_t TrajStatusHomingError = (1<<11);
+const uint32_t TrajStatusIsHomed     = (1<<12);
+const uint32_t TrajStatusHoming      = (1<<13);
+const uint32_t TrajStatusMoveAborted = (1<<14);
+const uint32_t TrajStatusInMotion    = (1<<15);
 
 // Scale factors
 const double CurrentBitsToAmps = 0.01;
@@ -30,7 +37,7 @@ const double AccelLimitBitsToCps2 = 1000.0;  // counts/s^2
 
 enum COPLEY_STATES { ST_IDLE, ST_HOMING, ST_MOVING };
 
-CMN_IMPLEMENT_SERVICES_DERIVED_ONEARG(mtsCopleyController, mtsTaskContinuous, mtsStdString)
+CMN_IMPLEMENT_SERVICES_DERIVED_ONEARG(mtsCopleyController, mtsTaskContinuous, mtsTaskContinuousConstructorArg);
 
 mtsCopleyController::mtsCopleyController(const std::string &name) : mtsTaskContinuous(name, 1024, true)
 {
@@ -145,36 +152,48 @@ void mtsCopleyController::SetupInterfaces(void)
         mInterface->AddMessageEvents();
 
         // Stats
-        mInterface->AddCommandReadState(StateTable, mTicks, "GetTicks");
         mInterface->AddCommandReadState(StateTable, StateTable.PeriodStats, "period_statistics");
-
-        mInterface->AddCommandReadState(this->StateTable, mPosRaw, "GetPositionRaw");
 
         // Standard CRTK interfaces
         mInterface->AddCommandReadState(this->StateTable, m_measured_js, "measured_js");
         mInterface->AddCommandReadState(this->StateTable, m_op_state, "operating_state");
         mInterface->AddCommandWrite(&mtsCopleyController::move_jp, this, "move_jp");
         mInterface->AddCommandWrite(&mtsCopleyController::move_jr, this, "move_jr");
+        mInterface->AddCommandVoid(&mtsCopleyController::hold, this, "hold");
         mInterface->AddCommandRead(&mtsCopleyController::GetConfig_js, this, "configuration_js");
+        mInterface->AddCommandWrite(&mtsCopleyController::state_command, this, "state_command", std::string(""));
         mInterface->AddEventWrite(operating_state, "operating_state", prmOperatingState());
 
-        mInterface->AddCommandVoid(&mtsCopleyController::EnableMotorPower, this, "EnableMotorPower");
-        mInterface->AddCommandVoid(&mtsCopleyController::DisableMotorPower, this, "DisableMotorPower");
+        // Should be incorporated into CRTK, but perhaps as measured_jx or measured_js_ext
+        mInterface->AddCommandReadState(this->StateTable, mActuatorState, "GetActuatorState");
 
-        mInterface->AddCommandRead(&mtsCopleyController::GetConfigured, this, "GetConfigured");
-        mInterface->AddCommandRead(&mtsCopleyController::GetConnected, this, "GetConnected");
-        mInterface->AddCommandRead(&mtsCopleyController::GetVersion, this, "GetVersion");
-        mInterface->AddCommandWriteReturn(&mtsCopleyController::SendCommandRet, this, "SendCommandRet");
-        mInterface->AddCommandReadState(this->StateTable, mStatus, "GetStatus");
-        mInterface->AddCommandReadState(this->StateTable, mFault,  "GetFault");
+        // Should be incorporated into CRTK, but perhaps as set_planner_params_j, get_planner_params_j
         mInterface->AddCommandReadState(this->StateTable, mSpeed, "GetSpeed");
         mInterface->AddCommandReadState(this->StateTable, mAccel, "GetAccel");
         mInterface->AddCommandReadState(this->StateTable, mDecel, "GetDecel");
         mInterface->AddCommandWrite(&mtsCopleyController::SetSpeed, this, "SetSpeed");
         mInterface->AddCommandWrite(&mtsCopleyController::SetAccel, this, "SetAccel");
         mInterface->AddCommandWrite(&mtsCopleyController::SetDecel, this, "SetDecel");
+
+        // Maybe incorporate into CRTK
+        mInterface->AddCommandWrite(&mtsCopleyController::Home, this, "Home");  // Home specific axes
+
+        // Soon to be deprecated
+        mInterface->AddCommandRead(&mtsCopleyController::GetConnected, this, "GetConnected");
+
+        // Deprecated
+        mInterface->AddCommandVoid(&mtsCopleyController::EnableMotorPower, this, "EnableMotorPower");
+        mInterface->AddCommandVoid(&mtsCopleyController::DisableMotorPower, this, "DisableMotorPower");
         mInterface->AddCommandVoid(&mtsCopleyController::HomeAll, this, "Home");
-        mInterface->AddCommandWrite(&mtsCopleyController::Home, this, "Home");
+
+        // Copley-specific
+        mInterface->AddCommandRead(&mtsCopleyController::GetConfigured, this, "GetConfigured");
+        mInterface->AddCommandReadState(StateTable, mTicks, "GetTicks");
+        mInterface->AddCommandRead(&mtsCopleyController::GetVersion, this, "GetVersion");
+        mInterface->AddCommandReadState(this->StateTable, mPosRaw, "GetPositionRaw");
+        mInterface->AddCommandWriteReturn(&mtsCopleyController::SendCommandRet, this, "SendCommandRet");
+        mInterface->AddCommandReadState(this->StateTable, mStatus, "GetStatus");
+        mInterface->AddCommandReadState(this->StateTable, mFault,  "GetFault");
         mInterface->AddCommandVoid(&mtsCopleyController::ClearFault, this, "ClearFault");
         mInterface->AddCommandRead(&mtsCopleyController::GetAxisLabel, this, "GetAxisLabel");
         mInterface->AddCommandVoid(&mtsCopleyController::CommandLoadCCX, this, "LoadCCX");
@@ -196,10 +215,20 @@ void mtsCopleyController::Configure(const std::string& fileName)
 
     mConfigPath.Set(cmnPath::GetWorkingDirectory());
     std::string fullname = mConfigPath.Find(fileName);
-    std::string configDir = fullname.substr(0, fullname.find_last_of('/'));
-    CMN_LOG_CLASS_INIT_VERBOSE << "Configure: setting mConfigPath to " << configDir
-                               << " for file " << fileName << std::endl;
-    mConfigPath.Add(configDir, cmnPath::HEAD);
+    // Handle either forward slash or backslash for directory separator,
+    // since on Windows there can be a mix of them.
+    size_t last_sep = fullname.find_last_of('/');
+    size_t last_sep2 = fullname.find_last_of('\\');
+    if (last_sep == std::string::npos)
+        last_sep = last_sep2;
+    else if ((last_sep2 != std::string::npos) && (last_sep2 > last_sep))
+        last_sep = last_sep2;
+    if (last_sep != std::string::npos) {
+        std::string configDir = fullname.substr(0, last_sep);
+        CMN_LOG_CLASS_INIT_VERBOSE << "Configure: setting mConfigPath to " << configDir
+                                   << " for file " << fileName << std::endl;
+        mConfigPath.Add(configDir, cmnPath::HEAD);
+    }
 
     configOK = false;
     std::ifstream jsonStream;
@@ -235,7 +264,7 @@ void mtsCopleyController::Configure(const std::string& fileName)
         strcpy(axisStr, "%s on axis %d");
 
     // Now, set the data sizes
-    m_config_j.Name().SetSize(mNumAxes);
+    m_config_j.Name().resize(mNumAxes);
     m_config_j.Type().SetSize(mNumAxes);
     m_config_j.PositionMin().SetSize(mNumAxes);
     m_config_j.PositionMax().SetSize(mNumAxes);
@@ -247,14 +276,29 @@ void mtsCopleyController::Configure(const std::string& fileName)
     mHomeOffsetRaw.SetSize(mNumAxes);
     mHomeOffsetRaw.SetAll(0);
     // We have position for measured_js and setpoint_js
-    m_measured_js.Name().SetSize(mNumAxes);
+    m_measured_js.Name().resize(mNumAxes);
     m_measured_js.Position().SetSize(mNumAxes);
     m_measured_js.Position().SetAll(0.0);
     m_measured_js.Effort().SetSize(mNumAxes);
     m_measured_js.Effort().SetAll(0.0);
-    m_setpoint_js.Name().SetSize(mNumAxes);
+    m_setpoint_js.Name().resize(mNumAxes);
     m_setpoint_js.Position().SetSize(mNumAxes);
     m_setpoint_js.Position().SetAll(0.0);
+    // Actuator state
+    mActuatorState.Position().SetSize(mNumAxes);
+    mActuatorState.Position().SetAll(0.0);
+    mActuatorState.MotorOff().SetSize(mNumAxes);
+    mActuatorState.MotorOff().SetAll(true);
+    mActuatorState.InMotion().SetSize(mNumAxes);
+    mActuatorState.InMotion().SetAll(false);
+    mActuatorState.IsHomed().SetSize(mNumAxes);
+    mActuatorState.IsHomed().SetAll(false);
+    mActuatorState.HardFwdLimitHit().SetSize(mNumAxes);
+    mActuatorState.HardFwdLimitHit().SetAll(false);
+    mActuatorState.HardRevLimitHit().SetSize(mNumAxes);
+    mActuatorState.HardRevLimitHit().SetAll(false);
+    mActuatorState.HomeSwitchOn().SetSize(mNumAxes);
+    mActuatorState.HomeSwitchOn().SetAll(false);
     // Status
     mStatus.SetSize(mNumAxes);
     mStatus.SetAll(0);
@@ -272,8 +316,6 @@ void mtsCopleyController::Configure(const std::string& fileName)
     // Internal state
     mState.SetSize(mNumAxes);
     mState.SetAll(ST_IDLE);
-    mIsHomed.SetSize(mNumAxes);
-    mIsHomed.SetAll(false);
 
     for (axis = 0; axis < mNumAxes; axis++) {
         sawCopleyControllerConfig::axis &axisData = m_config.axes[axis];
@@ -310,6 +352,7 @@ void mtsCopleyController::Configure(const std::string& fileName)
     StateTable.AddData(m_measured_js, "measured_js");
     m_op_state.SetValid(true);
     StateTable.AddData(m_op_state, "op_state");
+    StateTable.AddData(mActuatorState, "actuator_state");
     StateTable.AddData(mStatus, "status");
     StateTable.AddData(mFault, "fault");
     StateTable.AddData(mSpeed, "speed");
@@ -386,9 +429,9 @@ void mtsCopleyController::QueryDrive()
         // Check whether axis is homed
         long trajStatus;
         if (ParameterGet(0xc9, trajStatus, axis) == 0) {
-            mIsHomed[axis] = trajStatus & (1<<12);
+            mActuatorState.IsHomed()[axis] = trajStatus & TrajStatusIsHomed;
         }
-        if (!mIsHomed[axis])
+        if (!mActuatorState.IsHomed()[axis])
             isAllHomed = false;
     }
     m_op_state.SetIsHomed(isAllHomed);
@@ -442,6 +485,7 @@ void mtsCopleyController::Run()
                 mPosRaw[axis] = value;
                 m_measured_js.Position()[axis] = (mPosRaw[axis]/m_config.axes[axis].position_bits_to_SI.scale)
                                                  + mPosOffset[axis];
+                mActuatorState.Position()[axis] = m_measured_js.Position()[axis];
             }
             if (ParameterGet(0x0c, value, axis) == 0) {  // measured current
                 // Units of 0.01 Amps, so divide by 100 to get Amps
@@ -450,23 +494,38 @@ void mtsCopleyController::Run()
             mFault[axis] = 0;    // Updated later if any fault detected
             if (ParameterGet(0xa0, value, axis) == 0) {   // drive status
                 mStatus[axis] = value;
-                if (value & (1<<12))
+                mActuatorState.MotorOff()[axis] = (value & StatusDriveDisabled);
+                if (value & StatusDriveDisabled)
                     isAnyDisabled = true;
-                if (value & (1<<22))
+                if (value & StatusDriveFault)
                     isAnyFault = true;
-                if (value & (1<<27))
+                mActuatorState.InMotion()[axis] = (value & StatusInMotion);
+                if (value & StatusInMotion)
                     isAnyMoving = true;
+                mActuatorState.HardFwdLimitHit()[axis] = (value & StatusPosLimit);
+                mActuatorState.HardRevLimitHit()[axis] = (value & StatusNegLimit);
+                mActuatorState.HomeSwitchOn()[axis] = (value & StatusHomeSwitch);
             }
-            if (!mIsHomed[axis])
+            if (!mActuatorState.IsHomed()[axis])
                 isAllHomed = false;
         }
         prmOperatingState::StateType newState = prmOperatingState::ENABLED;
         if (isAnyFault) {
             newState = prmOperatingState::FAULT;
+            char faultString[64];
+            char *ptr = faultString;
             for (axis = 0; axis < mNumAxes; axis++) {
-                if (ParameterGet(0xa4, value, axis) == 0)   // fault status
+                if (ParameterGet(0xa4, value, axis) == 0) {  // fault status
                     mFault[axis] = value;
+                    ptr += sprintf(ptr, "%lx", mFault[axis]);
+                }
+                else {
+                    *ptr++ = '?';
+                }
+                if (axis < mNumAxes-1) *ptr++ = ',';
             }
+            *ptr = 0;  // Null-terminate
+            m_op_state.SetSubState(faultString);
         }
         else if (isAnyDisabled) {
             newState = prmOperatingState::DISABLED;
@@ -502,29 +561,29 @@ void mtsCopleyController::Run()
             long trajStatus;
             if (ParameterGet(0xc9, trajStatus, axis) == 0) {
                 if (mState[axis] == ST_HOMING) {
-                    if (trajStatus & (1<<11)) {
+                    if (trajStatus & TrajStatusHomingError) {
                         sprintf(msgBuf, axisStr, ": Home error", axis);
                         mInterface->SendError(GetName()+msgBuf);
                         mState[axis] = ST_IDLE;
                     }
-                    else if (trajStatus & (1<<12)) {
-                        mIsHomed[axis] = true;
+                    else if (trajStatus & TrajStatusIsHomed) {
+                        mActuatorState.IsHomed()[axis] = true;
                         sprintf(msgBuf, axisStr, ": Home finished", axis);
                         mInterface->SendStatus(GetName()+msgBuf);
                         mState[axis] = ST_IDLE;
                     }
-                    else if (!(trajStatus & (1<<13))) {
+                    else if (!(trajStatus & TrajStatusHoming)) {
                         sprintf(msgBuf, axisStr, ": Home not active", axis);
                         mInterface->SendWarning(GetName()+msgBuf);
                     }
                 }
                 else if (mState[axis] == ST_MOVING) {
-                    if (trajStatus & (1<<14)) {
+                    if (trajStatus & TrajStatusMoveAborted) {
                         sprintf(msgBuf, axisStr, ": Motion aborted", axis);
                         mInterface->SendWarning(GetName()+msgBuf);
                         mState[axis] = ST_IDLE;
                     }
-                    else if (!(trajStatus & (1<<15))) {
+                    else if (!(trajStatus & TrajStatusInMotion)) {
                         sprintf(msgBuf, axisStr, ": Motion completed", axis);
                         mInterface->SendStatus(GetName()+msgBuf);
                         mState[axis] = ST_IDLE;
@@ -707,7 +766,7 @@ int mtsCopleyController::ParameterGet(unsigned int addr, long &value, unsigned i
         value = mPosRaw[axis];
         break;
     case 0xa0:
-        value = (sim24 == 0) ? (1<<12) : 0;
+        value = (sim24 == 0) ? StatusDriveDisabled : 0;
         break;
     default:
         value = 0;
@@ -832,7 +891,7 @@ bool mtsCopleyController::CheckAxisLabel(unsigned int axis) const
     return ret;
 }
 
-bool mtsCopleyController::CheckCommand(const std::string &cmdName, size_t vsize) const
+bool mtsCopleyController::CheckCommand(const char *cmdName, size_t vsize) const
 {
     if ((vsize != 0) && (vsize != mNumAxes)) {
         mInterface->SendError(GetName() + ": size mismatch in " + std::string(cmdName));
@@ -846,6 +905,24 @@ bool mtsCopleyController::CheckCommand(const std::string &cmdName, size_t vsize)
     GetConnected(copleyOK);
     if (!copleyOK) {
         mInterface->SendError(GetName() + ": not connected to drive");
+        return false;
+    }
+    return true;
+}
+
+bool mtsCopleyController::CheckOpStateEnabled(const char *cmdName) const
+{
+    if (m_op_state.State() != prmOperatingState::ENABLED) {
+        std::string curState;
+        try {
+            curState.assign(prmOperatingState::StateTypeToString(m_op_state.State()));
+        }
+        catch (std::runtime_error &e) {
+            curState.assign(e.what());
+        }
+        char buf[64];
+        sprintf(buf, ": %s: robot not ENABLED, current state is ", cmdName);
+        mInterface->SendError(GetName()+buf+curState);
         return false;
     }
     return true;
@@ -867,6 +944,9 @@ void mtsCopleyController::move_common(const char *cmdName, const vctDoubleVec &g
                                       unsigned int profile_type)
 {
     if (!CheckCommand(cmdName, goal.size()))
+        return;
+
+    if (!CheckOpStateEnabled(cmdName))
         return;
 
     unsigned int axis;
@@ -918,6 +998,27 @@ void mtsCopleyController::move_common(const char *cmdName, const vctDoubleVec &g
         }
         else {
             sprintf(msgBuf, ": %s: axis %d, error %d", cmdName, axis, rc);
+            mInterface->SendError(GetName()+msgBuf);
+        }
+    }
+}
+
+void mtsCopleyController::hold(void)
+{
+    if (!CheckOpStateEnabled("hold"))
+        return;
+
+    for (unsigned int axis = 0; axis < mNumAxes; axis++) {
+        int rc;
+        if (mNumAxes == 1) {
+            rc = SendCommand("t 0\r", 4);
+        }
+        else {
+            sprintf(cmdBuf, ".%c t 0\r", 'A'+axis);
+            rc = SendCommand(cmdBuf, 7);
+        }
+        if (rc != 0) {
+            sprintf(msgBuf, ": hold: axis %d, error %d", axis, rc);
             mInterface->SendError(GetName()+msgBuf);
         }
     }
@@ -990,9 +1091,54 @@ void mtsCopleyController::DisableMotorPower(void)
     }
 }
 
+void mtsCopleyController::state_command(const std::string &command)
+{
+    std::string humanReadableMessage;
+    prmOperatingState::StateType newOperatingState;
+    try {
+        if (m_op_state.ValidCommand(prmOperatingState::CommandTypeFromString(command),
+                                    newOperatingState, humanReadableMessage)) {
+            if (command == "enable") {
+                EnableMotorPower();
+                return;
+            }
+            if (command == "disable") {
+                DisableMotorPower();
+                return;
+            }
+            if (command == "home") {
+                HomeAll();
+                return;
+            }
+            if (command == "unhome") {
+                // Following clears local flag, but does not clear drive status
+                mActuatorState.IsHomed().SetAll(false);
+                return;
+            }
+            if (command == "pause") {
+                if (m_op_state.State() == prmOperatingState::ENABLED)
+                    hold();   // Stop motion
+                m_op_state.SetState(newOperatingState);
+                return;
+            }
+            if (command == "resume") {
+                m_op_state.SetState(newOperatingState);
+                return;
+            }
+        } else {
+            mInterface->SendWarning(GetName() + ": " + humanReadableMessage);
+        }
+    } catch (std::runtime_error &e) {
+        mInterface->SendWarning(GetName() + ": " + command + " doesn't seem to be a valid state_command (" + e.what() + ")");
+    }
+}
+
 void mtsCopleyController::HomeAll()
 {
     if (!CheckCommand("HomeAll"))
+        return;
+
+    if (!CheckOpStateEnabled("HomeAll"))
         return;
 
     vctBoolVec mask(mNumAxes, true);
@@ -1002,6 +1148,9 @@ void mtsCopleyController::HomeAll()
 void mtsCopleyController::Home(const vctBoolVec &mask)
 {
     if (!CheckCommand("Home", mask.size()))
+        return;
+
+    if (!CheckOpStateEnabled("Home"))
         return;
 
     unsigned int axis;
@@ -1037,10 +1186,10 @@ void mtsCopleyController::Home(const vctBoolVec &mask)
                 sprintf(msgBuf, axisStr, ": Starting Home", axis);
                 mInterface->SendStatus(GetName()+msgBuf);
 #ifndef SIMULATION
-                mIsHomed[axis] = false;
+                mActuatorState.IsHomed()[axis] = false;
                 mState[axis] = ST_HOMING;
 #else
-                mIsHomed[axis] = true;;
+                mActuatorState.IsHomed()[axis] = true;
                 mPosRaw[axis] = 0;
 #endif
             }
@@ -1326,6 +1475,7 @@ void mtsCopleyController::CommandLoadCCX(void)
         if (!fullPath.empty()) {
             if (LoadCCX(fullPath)) {
                 mInterface->SendStatus("Finished loading drive data");
+                QueryDrive();
             }
             else {
                 mInterface->SendError("Failed to load drive data (check log)");
